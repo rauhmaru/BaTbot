@@ -1,5 +1,11 @@
 #!/bin/bash
 
+# Source functions library
+BOTPATH="$(dirname "$0")"
+if [ -f "${BOTPATH}/lib/batbot_functions.sh" ]; then
+	source "${BOTPATH}/lib/batbot_functions.sh"
+fi
+
 # BaTbot current version
 VERSION="1.2"
 
@@ -35,7 +41,6 @@ botcommands=(
 # +
 
 FIRSTTIME=0;
-BOTPATH="`dirname \"$0\"`";
 
 echo "+"
 while getopts :ht:c: OPTION; do
