@@ -1,0 +1,7 @@
+# Vendored test dependencies (cloned at test time)
+tests/bats/
+tests/test_helper/bats-support/
+tests/test_helper/bats-assert/
+
+# Bot runtime files
+*.lastmsg
