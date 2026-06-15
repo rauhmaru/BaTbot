@@ -34,6 +34,55 @@ botcommands=(
 # +
 # +
 
+# ===== Shared Utility Functions =====
+
+# Extract a JSON field value from a string.
+# Usage: extract_json_field "$json_string" "field_name"
+# Sets EXTRACTED_VALUE on success, returns 1 on failure.
+extract_json_field() {
+	local json="$1"
+	local field="$2"
+	if [[ "$json" =~ \"${field}\"\:\"([^\"]+)\" ]]; then
+		EXTRACTED_VALUE="${BASH_REMATCH[1]}"
+		return 0
+	elif [[ "$json" =~ \"${field}\"\:([0-9\-]+) ]]; then
+		EXTRACTED_VALUE="${BASH_REMATCH[1]}"
+		return 0
+	fi
+	return 1
+}
+
+# Send a Telegram message to a given chat ID.
+# Usage: send_message "$chat_id" "$text"
+send_message() {
+	local chat_id="$1"
+	local text="$2"
+	curl -s -d "text=${text}&chat_id=${chat_id}" \
+		"https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null
+}
+
+# Substitute all BaTbot template variables in a command string.
+# Usage: substitute_variables "$command"
+# Relies on the caller having set: FROMID, USERNAME, FIRSTNAME, LASTNAME,
+# CHATID, MSGID, TEXT, and BASH_REMATCH (for @R1, @R2, @R3).
+substitute_variables() {
+	local cmd="$1"
+	cmd=${cmd//@USERID/$FROMID}
+	cmd=${cmd//@USERNAME/$USERNAME}
+	cmd=${cmd//@FIRSTNAME/$FIRSTNAME}
+	cmd=${cmd//@LASTNAME/$LASTNAME}
+	cmd=${cmd//@CHATID/$CHATID}
+	cmd=${cmd//@MSGID/$MSGID}
+	cmd=${cmd//@TEXT/$TEXT}
+	cmd=${cmd//@FROMID/$FROMID}
+	cmd=${cmd//@R1/$R1}
+	cmd=${cmd//@R2/$R2}
+	cmd=${cmd//@R3/$R3}
+	echo "$cmd"
+}
+
+# ===== End Shared Utility Functions =====
+
 FIRSTTIME=0;
 BOTPATH="`dirname \"$0\"`";
 
@@ -61,17 +110,17 @@ echo "+"
 echo -e "\nInitializing BaTbot v${VERSION}"
 ABOUTME=`curl -s "https://api.telegram.org/bot${TELEGRAMTOKEN}/getMe"`
 if [[ "$ABOUTME" =~ \"ok\"\:true\, ]]; then
-	if [[ "$ABOUTME" =~ \"username\"\:\"([^\"]+)\" ]]; then
-		echo "Username: ${BASH_REMATCH[1]}";
+	if extract_json_field "$ABOUTME" "username"; then
+		echo "Username: ${EXTRACTED_VALUE}";
 	fi
 
-	if [[ "$ABOUTME" =~ \"first_name\"\:\"([^\"]+)\" ]]; then
-		echo "First name: ${BASH_REMATCH[1]}";
+	if extract_json_field "$ABOUTME" "first_name"; then
+		echo "First name: ${EXTRACTED_VALUE}";
 	fi
 
-	if [[ "$ABOUTME" =~ \"id\"\:([0-9\-]+), ]]; then
-		echo "Bot ID: ${BASH_REMATCH[1]}";
-		BOTID=${BASH_REMATCH[1]};
+	if extract_json_field "$ABOUTME" "id"; then
+		echo "Bot ID: ${EXTRACTED_VALUE}";
+		BOTID=${EXTRACTED_VALUE};
 	fi
 
 else
@@ -99,24 +148,24 @@ while true; do
 			CHATID=${BASH_REMATCH[1]};
 		fi
 
-		if [[ "$line" =~ \"message\_id\"\:([0-9]+)\, ]]; then
-			MSGID=${BASH_REMATCH[1]};
+		if extract_json_field "$line" "message_id"; then
+			MSGID=${EXTRACTED_VALUE};
 		fi
 
 		if [[ "$line" =~ \"text\"\:\"(.+)\"\}\} ]]; then
 			TEXT=${BASH_REMATCH[1]};
 		fi
 
-		if [[ "$line" =~ \"username\"\:\"([^\"]+)\" ]]; then
-			USERNAME=${BASH_REMATCH[1]};
+		if extract_json_field "$line" "username"; then
+			USERNAME=${EXTRACTED_VALUE};
 		fi
 
-		if [[ "$line" =~ \"first_name\"\:\"([^\"]+)\" ]]; then
-			FIRSTNAME=${BASH_REMATCH[1]};
+		if extract_json_field "$line" "first_name"; then
+			FIRSTNAME=${EXTRACTED_VALUE};
 		fi
 
-		if [[ "$line" =~ \"last_name\"\:\"([^\"]+)\" ]]; then
-			LASTNAME=${BASH_REMATCH[1]};
+		if extract_json_field "$line" "last_name"; then
+			LASTNAME=${EXTRACTED_VALUE};
 		fi
 
 		if [[ "$line" =~ \"from\"\:\{\"id\"\:([0-9\-]+), ]]; then
@@ -132,18 +181,10 @@ while true; do
 
 				for s in "${!botcommands[@]}"; do
 					if [[ "$TEXT" =~ \\${s} ]]; then
-						CMDORIG=${botcommands["$s"]};
-						CMDORIG=${CMDORIG//@USERID/$FROMID};
-						CMDORIG=${CMDORIG//@USERNAME/$USERNAME};
-						CMDORIG=${CMDORIG//@FIRSTNAME/$FIRSTNAME};
-						CMDORIG=${CMDORIG//@LASTNAME/$LASTNAME};
-						CMDORIG=${CMDORIG//@CHATID/$CHATID};
-						CMDORIG=${CMDORIG//@MSGID/$MSGID};
-						CMDORIG=${CMDORIG//@TEXT/$TEXT};
-						CMDORIG=${CMDORIG//@FROMID/$FROMID};
-						CMDORIG=${CMDORIG//@R1/${BASH_REMATCH[1]}};
-						CMDORIG=${CMDORIG//@R2/${BASH_REMATCH[2]}};
-						CMDORIG=${CMDORIG//@R3/${BASH_REMATCH[3]}};
+						R1="${BASH_REMATCH[1]}"
+						R2="${BASH_REMATCH[2]}"
+						R3="${BASH_REMATCH[3]}"
+						CMDORIG=$(substitute_variables "${botcommands["$s"]}")
 
 						echo "Command ${s} received, running cmd: ${CMDORIG}"
 						CMDOUTPUT=`$CMDORIG`;
@@ -151,7 +192,7 @@ while true; do
 						if [ $FIRSTTIME -eq 1 ]; then
 							echo "old message, i will not send any answer to user.";
 						else
-							curl -s -d "text=${CMDOUTPUT}&chat_id=${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null
+							send_message "$CHATID" "$CMDOUTPUT"
 						fi
 					fi
 				done
@@ -162,14 +203,14 @@ while true; do
 	FIRSTTIME=0;
 
 	read -t $CHECKNEWMSG answer;
-	if [[ "$answer" =~ ^\.msg.([\-0-9]+).(.*) ]]; then
+	if [[ "$answer" =~ ^\.msg[[:space:]]+([\-0-9a-zA-Z]+)[[:space:]]+(.*) ]]; then
 		CHATID=${BASH_REMATCH[1]};
 		MSGSEND=${BASH_REMATCH[2]};
-		curl -s -d "text=${MSGSEND}&chat_id=${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null;
-	elif [[ "$answer" =~ ^\.msg.([a-zA-Z]+).(.*) ]]; then
-		CHATID=${BASH_REMATCH[1]};
-		MSGSEND=${BASH_REMATCH[2]};
-		curl -s -d "text=${MSGSEND}&chat_id=@${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null;
+		if [[ "$CHATID" =~ ^[a-zA-Z] ]]; then
+			send_message "@${CHATID}" "$MSGSEND"
+		else
+			send_message "$CHATID" "$MSGSEND"
+		fi
 	fi
 
 done
