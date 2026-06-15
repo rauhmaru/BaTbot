@@ -16,12 +16,20 @@ and others cool features.
 
 ## Usage
 ```
-./botbat.sh [-t "<token>"] [-c <seconds>]
+export TELEGRAM_TOKEN="<your-token>"
+./batbot.sh [-c <seconds>]
 
-./botbat.sh -h
+./batbot.sh -t "<token>" [-c <seconds>]
+
+./batbot.sh -h
 ```
-- `-t  ` Set Telegram Bot Token (see https://core.telegram.org/bots/api)
+- `-t  ` Set Telegram Bot Token (or use `TELEGRAM_TOKEN` env var — preferred)
 - `-c  ` Check for new messages every (n) seconds
+
+### Security
+- **Never** hardcode your bot token in the script or commit it to version control. Use the `TELEGRAM_TOKEN` environment variable instead.
+- Populate the `AUTHORIZED_USERS` array in `batbot.sh` with the Telegram user IDs that are allowed to run commands. When the list is empty the bot accepts commands from **everyone**.
+- All user-supplied values (names, text, regex captures) are sanitized before being interpolated into shell commands to prevent command injection.
 
 ## Simple Commands
 inside the script botbat.sh you will find a list of example commands
@@ -48,10 +56,7 @@ Execute external script:
 	["/auth ([a-zA-Z0-9]+)"]="/usr/local/bin/auth.sh @R1"
 ```
 
-**Don't try this at home**:
-```
-	["/exec (.*)"]="exec @R1"
-```
+> **⚠ Security note:** Never create open-ended exec commands like `["/exec (.*)"]="exec @R1"`. This gives anyone who can message the bot full shell access to your server.
 
 
 ## Variables

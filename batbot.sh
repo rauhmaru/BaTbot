@@ -3,13 +3,19 @@
 # BaTbot current version
 VERSION="1.2"
 
-# default token and chatid
-# or run BaTbot with option: -t <token>
-TELEGRAMTOKEN="<Your Bot Token>";
+# Read token from environment variable, or pass via -t flag.
+# Do NOT hardcode real tokens in this script.
+TELEGRAMTOKEN="${TELEGRAM_TOKEN:-}";
 
 # how many seconds between check for new messages
 # or run Batbot with option: -c <seconds>
 CHECKNEWMSG=5;
+
+# Authorized Telegram user IDs (numeric).
+# Only these users may trigger bot commands.
+# Leave empty to allow all users (NOT recommended).
+# Example: AUTHORIZED_USERS=(123456789 987654321)
+AUTHORIZED_USERS=()
 
 # Commands
 # you have to use this exactly syntax: ["/mycommand"]='<system command>'
@@ -34,8 +40,29 @@ botcommands=(
 # +
 # +
 
+# Escape a string so it is safe to interpolate into a shell command.
+# Wraps the value in single quotes, escaping any embedded single quotes.
+sanitize_input() {
+	local raw="$1"
+	printf '%s' "'${raw//\'/\'\\\'\'}'"
+}
+
+# Check whether a user ID is in the authorized list.
+is_authorized() {
+	local uid="$1"
+	if [ ${#AUTHORIZED_USERS[@]} -eq 0 ]; then
+		return 0
+	fi
+	for allowed in "${AUTHORIZED_USERS[@]}"; do
+		if [[ "$uid" == "$allowed" ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
 FIRSTTIME=0;
-BOTPATH="`dirname \"$0\"`";
+BOTPATH="$(dirname "$0")";
 
 echo "+"
 while getopts :ht:c: OPTION; do
@@ -47,19 +74,31 @@ while getopts :ht:c: OPTION; do
 			exit;
 		;;
 		t)
-			echo "Set Token to: ${OPTARG}";
-			TELEGRAMTOKEN=$OPTARG;
+			echo "Set Token to: ****";
+			TELEGRAMTOKEN="$OPTARG";
 		;;
 		c)
+			if ! [[ "$OPTARG" =~ ^[0-9]+$ ]]; then
+				echo "Error: -c requires a positive integer (seconds)."
+				exit 1
+			fi
 			echo "Check for new messages every: ${OPTARG} seconds";
-			CHECKNEWMSG=$OPTARG;
+			CHECKNEWMSG="$OPTARG";
+		;;
+		*)
+			echo "Unknown option: -${OPTARG}"
 		;;
 	esac
 done
 echo "+"
 
+if [ -z "$TELEGRAMTOKEN" ]; then
+	echo "Error: no token provided. Set TELEGRAM_TOKEN env var or use -t <token>."
+	exit 1
+fi
+
 echo -e "\nInitializing BaTbot v${VERSION}"
-ABOUTME=`curl -s "https://api.telegram.org/bot${TELEGRAMTOKEN}/getMe"`
+ABOUTME=$(curl -s "https://api.telegram.org/bot${TELEGRAMTOKEN}/getMe")
 if [[ "$ABOUTME" =~ \"ok\"\:true\, ]]; then
 	if [[ "$ABOUTME" =~ \"username\"\:\"([^\"]+)\" ]]; then
 		echo "Username: ${BASH_REMATCH[1]}";
@@ -82,7 +121,7 @@ fi
 if [ -e "${BOTPATH}/${BOTID}.lastmsg" ]; then
 	FIRSTTIME=0;
 else
-	touch ${BOTPATH}/${BOTID}.lastmsg;
+	touch "${BOTPATH}/${BOTID}.lastmsg";
 	FIRSTTIME=1;
 fi
 
@@ -125,33 +164,39 @@ while true; do
 
 
 		if [[ $MSGID -ne 0 && $CHATID -ne 0 ]]; then
-			LASTMSGID=$(cat "${BOTID}.lastmsg");
+			LASTMSGID=$(cat "${BOTPATH}/${BOTID}.lastmsg");
 			if [[ $MSGID -gt $LASTMSGID ]]; then
 				echo "[chat ${CHATID}, from ${FROMID}] <${USERNAME} - ${FIRSTNAME} ${LASTNAME}> ${TEXT}";
-				echo $MSGID > "${BOTID}.lastmsg";
+				echo "$MSGID" > "${BOTPATH}/${BOTID}.lastmsg";
+
+				FROMID_TRIMMED="${FROMID## }"
+				if ! is_authorized "$FROMID_TRIMMED"; then
+					echo "Unauthorized user ${FROMID_TRIMMED}, ignoring command."
+					continue
+				fi
 
 				for s in "${!botcommands[@]}"; do
 					if [[ "$TEXT" =~ \\${s} ]]; then
 						CMDORIG=${botcommands["$s"]};
-						CMDORIG=${CMDORIG//@USERID/$FROMID};
-						CMDORIG=${CMDORIG//@USERNAME/$USERNAME};
-						CMDORIG=${CMDORIG//@FIRSTNAME/$FIRSTNAME};
-						CMDORIG=${CMDORIG//@LASTNAME/$LASTNAME};
-						CMDORIG=${CMDORIG//@CHATID/$CHATID};
-						CMDORIG=${CMDORIG//@MSGID/$MSGID};
-						CMDORIG=${CMDORIG//@TEXT/$TEXT};
-						CMDORIG=${CMDORIG//@FROMID/$FROMID};
-						CMDORIG=${CMDORIG//@R1/${BASH_REMATCH[1]}};
-						CMDORIG=${CMDORIG//@R2/${BASH_REMATCH[2]}};
-						CMDORIG=${CMDORIG//@R3/${BASH_REMATCH[3]}};
+						CMDORIG=${CMDORIG//@USERID/$(sanitize_input "$FROMID")};
+						CMDORIG=${CMDORIG//@USERNAME/$(sanitize_input "$USERNAME")};
+						CMDORIG=${CMDORIG//@FIRSTNAME/$(sanitize_input "$FIRSTNAME")};
+						CMDORIG=${CMDORIG//@LASTNAME/$(sanitize_input "$LASTNAME")};
+						CMDORIG=${CMDORIG//@CHATID/$(sanitize_input "$CHATID")};
+						CMDORIG=${CMDORIG//@MSGID/$(sanitize_input "$MSGID")};
+						CMDORIG=${CMDORIG//@TEXT/$(sanitize_input "$TEXT")};
+						CMDORIG=${CMDORIG//@FROMID/$(sanitize_input "$FROMID")};
+						CMDORIG=${CMDORIG//@R1/$(sanitize_input "${BASH_REMATCH[1]}")};
+						CMDORIG=${CMDORIG//@R2/$(sanitize_input "${BASH_REMATCH[2]}")};
+						CMDORIG=${CMDORIG//@R3/$(sanitize_input "${BASH_REMATCH[3]}")};
 
 						echo "Command ${s} received, running cmd: ${CMDORIG}"
-						CMDOUTPUT=`$CMDORIG`;
+						CMDOUTPUT=$(eval "$CMDORIG");
 
-						if [ $FIRSTTIME -eq 1 ]; then
+						if [ "$FIRSTTIME" -eq 1 ]; then
 							echo "old message, i will not send any answer to user.";
 						else
-							curl -s -d "text=${CMDOUTPUT}&chat_id=${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null
+							curl -s --data-urlencode "text=${CMDOUTPUT}" -d "chat_id=${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null
 						fi
 					fi
 				done
@@ -161,15 +206,15 @@ while true; do
 
 	FIRSTTIME=0;
 
-	read -t $CHECKNEWMSG answer;
+	read -r -t "$CHECKNEWMSG" answer;
 	if [[ "$answer" =~ ^\.msg.([\-0-9]+).(.*) ]]; then
 		CHATID=${BASH_REMATCH[1]};
 		MSGSEND=${BASH_REMATCH[2]};
-		curl -s -d "text=${MSGSEND}&chat_id=${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null;
+		curl -s --data-urlencode "text=${MSGSEND}" -d "chat_id=${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null;
 	elif [[ "$answer" =~ ^\.msg.([a-zA-Z]+).(.*) ]]; then
 		CHATID=${BASH_REMATCH[1]};
 		MSGSEND=${BASH_REMATCH[2]};
-		curl -s -d "text=${MSGSEND}&chat_id=@${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null;
+		curl -s --data-urlencode "text=${MSGSEND}" -d "chat_id=@${CHATID}" "https://api.telegram.org/bot${TELEGRAMTOKEN}/sendMessage" > /dev/null;
 	fi
 
 done
